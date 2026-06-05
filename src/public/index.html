@@ -1,0 +1,1040 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>gt-graph</title>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: #0d1117;
+    color: #c9d1d9;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    overflow: hidden;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  #graph-container {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+    transition: width 0.25s ease;
+  }
+
+  #graph-container.sidebar-open { width: calc(100vw - 350px); }
+
+  svg { width: 100%; height: 100%; display: block; }
+
+  /* ── Top-left header ── */
+  #header {
+    position: fixed;
+    top: 16px;
+    left: 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    z-index: 10;
+    pointer-events: none;
+  }
+
+  #repo-name { font-size: 14px; font-weight: 600; color: #e6edf3; }
+
+  #branch-count {
+    background: #21262d;
+    border: 1px solid #30363d;
+    border-radius: 20px;
+    padding: 2px 8px;
+    font-size: 12px;
+    color: #8b949e;
+  }
+
+  /* ── Top-right controls ── */
+  #controls {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    z-index: 10;
+  }
+
+  #help-text { font-size: 12px; color: #484f58; }
+
+  .ctrl-btn {
+    background: #21262d;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    color: #c9d1d9;
+    cursor: pointer;
+    font-size: 12px;
+    padding: 5px 10px;
+    transition: background 0.15s, border-color 0.15s;
+    white-space: nowrap;
+  }
+
+  .ctrl-btn:hover { background: #30363d; border-color: #8b949e; }
+  .ctrl-btn.active { border-color: #58a6ff; color: #58a6ff; }
+
+  /* ── Bottom-left legend ── */
+  #legend {
+    position: fixed;
+    bottom: 16px;
+    left: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    z-index: 10;
+    pointer-events: none;
+  }
+
+  .legend-item { display: flex; align-items: center; gap: 7px; font-size: 11px; color: #8b949e; }
+  .legend-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+
+  /* ── Tooltip ── */
+  #tooltip {
+    position: fixed;
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-size: 12px;
+    pointer-events: none;
+    z-index: 100;
+    max-width: 260px;
+    display: none;
+  }
+
+  #tooltip .tt-branch { font-weight: 600; color: #e6edf3; margin-bottom: 3px; font-size: 13px; word-break: break-all; }
+  #tooltip .tt-pr { color: #8b949e; margin-bottom: 4px; line-height: 1.4; }
+  #tooltip .tt-hint { color: #484f58; font-size: 11px; }
+
+  /* ── Right sidebar ── */
+  #sidebar {
+    position: fixed;
+    top: 0; right: 0;
+    width: 350px; height: 100vh;
+    background: #161b22;
+    border-left: 1px solid #30363d;
+    transform: translateX(100%);
+    transition: transform 0.25s ease;
+    z-index: 20;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+  }
+
+  #sidebar.open { transform: translateX(0); }
+
+  #sidebar-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    padding: 20px 16px 12px;
+    border-bottom: 1px solid #21262d;
+    gap: 10px;
+  }
+
+  #sidebar-title { font-size: 15px; font-weight: 600; color: #e6edf3; word-break: break-all; flex: 1; }
+
+  #sidebar-close {
+    background: none; border: none; color: #8b949e;
+    cursor: pointer; font-size: 18px; line-height: 1;
+    padding: 2px 4px; flex-shrink: 0; margin-top: -2px;
+  }
+
+  #sidebar-close:hover { color: #e6edf3; }
+
+  #sidebar-body { padding: 16px; display: flex; flex-direction: column; gap: 16px; flex: 1; }
+
+  .sb-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+
+  .badge { border-radius: 20px; padding: 2px 10px; font-size: 11px; font-weight: 500; }
+  .badge-current { background: rgba(88,166,255,.15); color: #58a6ff; border: 1px solid rgba(88,166,255,.3); }
+  .badge-frozen  { background: rgba(139,148,158,.15); color: #8b949e; border: 1px solid rgba(139,148,158,.3); }
+
+  .sb-section { display: flex; flex-direction: column; gap: 6px; }
+  .sb-label { font-size: 11px; color: #484f58; text-transform: uppercase; letter-spacing: 0.5px; }
+  .sb-value { font-size: 13px; color: #c9d1d9; word-break: break-all; }
+  .sb-pr-number { font-size: 12px; margin-top: 2px; }
+
+  .sb-open-btn {
+    display: inline-block; margin-top: 8px;
+    background: #1f6feb; color: #fff; border: none;
+    border-radius: 6px; padding: 7px 14px;
+    font-size: 13px; font-weight: 500; cursor: pointer;
+    text-decoration: none; transition: background 0.15s;
+  }
+
+  .sb-open-btn:hover { background: #388bfd; }
+  .sb-children-list { display: flex; flex-direction: column; gap: 4px; }
+  .sb-child-item { font-size: 12px; color: #8b949e; padding: 3px 0; border-bottom: 1px solid #21262d; word-break: break-all; }
+
+  /* ── Controls panel (Obsidian-style) ── */
+  #cp-tab {
+    position: fixed;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 30;
+    writing-mode: vertical-rl;
+    text-orientation: mixed;
+    background: #21262d;
+    border: 1px solid #30363d;
+    border-left: none;
+    border-radius: 0 6px 6px 0;
+    color: #8b949e;
+    cursor: pointer;
+    font-size: 11px;
+    letter-spacing: 0.5px;
+    padding: 10px 5px;
+    user-select: none;
+    transition: color 0.15s, background 0.15s, left 0.25s ease;
+  }
+
+  #cp-tab:hover { color: #c9d1d9; background: #30363d; }
+  #cp-tab.active { color: #58a6ff; border-color: #58a6ff; left: 230px; }
+
+  #ctrl-panel {
+    position: fixed;
+    top: 0; left: 0;
+    width: 230px; height: 100vh;
+    background: rgba(22, 27, 34, 0.97);
+    border-right: 1px solid #30363d;
+    transform: translateX(-100%);
+    transition: transform 0.25s ease;
+    z-index: 25;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  #ctrl-panel.open { transform: translateX(0); }
+
+  #cp-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 14px 12px;
+    border-bottom: 1px solid #21262d;
+    flex-shrink: 0;
+  }
+
+  #cp-header-title { font-size: 12px; font-weight: 600; color: #8b949e; text-transform: uppercase; letter-spacing: 0.5px; }
+
+  #cp-close {
+    background: none; border: none; color: #484f58;
+    cursor: pointer; font-size: 16px; line-height: 1; padding: 2px;
+  }
+
+  #cp-close:hover { color: #c9d1d9; }
+
+  #cp-body { overflow-y: auto; flex: 1; }
+
+  /* Sections */
+  .cp-section { border-bottom: 1px solid #21262d; }
+
+  .cp-section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    cursor: pointer;
+    user-select: none;
+    font-size: 11px;
+    font-weight: 600;
+    color: #6e7681;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+  }
+
+  .cp-section-header:hover { color: #c9d1d9; }
+
+  .cp-chevron { font-size: 10px; transition: transform 0.15s; }
+  .cp-section.collapsed .cp-chevron { transform: rotate(-90deg); }
+
+  .cp-section-body {
+    padding: 4px 14px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    overflow: hidden;
+  }
+
+  .cp-section.collapsed .cp-section-body { display: none; }
+
+  /* Search */
+  #cp-search {
+    width: 100%;
+    background: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    color: #c9d1d9;
+    font-size: 12px;
+    padding: 5px 8px;
+    outline: none;
+    margin-bottom: 2px;
+  }
+
+  #cp-search:focus { border-color: #58a6ff; }
+  #cp-search::placeholder { color: #484f58; }
+
+  /* Filter checkboxes */
+  .cp-group-label {
+    font-size: 10px;
+    color: #484f58;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    margin-top: 2px;
+  }
+
+  .cp-check {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: #8b949e;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .cp-check:hover { color: #c9d1d9; }
+
+  .cp-check input[type="checkbox"] { accent-color: #58a6ff; cursor: pointer; flex-shrink: 0; }
+
+  .cp-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    display: inline-block;
+  }
+
+  /* Sliders */
+  .cp-slider-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .cp-slider-label {
+    font-size: 11px;
+    color: #484f58;
+    width: 62px;
+    flex-shrink: 0;
+  }
+
+  .cp-slider-row input[type="range"] {
+    flex: 1;
+    accent-color: #58a6ff;
+    cursor: pointer;
+    min-width: 0;
+  }
+
+  .cp-slider-val {
+    font-size: 10px;
+    color: #484f58;
+    width: 30px;
+    text-align: right;
+    flex-shrink: 0;
+  }
+
+  /* Divider between filter groups */
+  .cp-divider { height: 1px; background: #21262d; margin: 2px 0; }
+
+  /* ── Animations ── */
+  @keyframes pulse {
+    0%   { r: 22; opacity: 0.6; }
+    50%  { r: 28; opacity: 0.2; }
+    100% { r: 22; opacity: 0.6; }
+  }
+
+  .pulse-ring { animation: pulse 2s ease-in-out infinite; }
+
+  /* ── Graph elements ── */
+  .node circle { cursor: pointer; transition: filter 0.15s; }
+  .node circle:hover { filter: brightness(1.3); }
+  .node { transition: opacity 0.2s; }
+  .node text { pointer-events: none; user-select: none; }
+  .link { stroke: #30363d; stroke-width: 1.5; fill: none; transition: opacity 0.2s; }
+</style>
+</head>
+<body>
+
+<div id="header">
+  <span id="repo-name">Loading…</span>
+  <span id="branch-count"></span>
+</div>
+
+<div id="controls">
+  <span id="help-text">Drag &bull; Scroll to zoom &bull; Click for details</span>
+  <button class="ctrl-btn" id="refresh-btn">↻ Refresh</button>
+</div>
+
+<div id="legend">
+  <div class="legend-item"><div class="legend-dot" style="background:#3fb950"></div> Approved</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#d29922"></div> Waiting / CI</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#f85149"></div> Changes requested</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#a371f7"></div> Merged</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#8b949e"></div> No PR</div>
+</div>
+
+<div id="graph-container">
+  <svg id="graph-svg"></svg>
+</div>
+
+<div id="tooltip"></div>
+
+<!-- Right detail sidebar -->
+<div id="sidebar">
+  <div id="sidebar-header">
+    <div id="sidebar-title"></div>
+    <button id="sidebar-close">&times;</button>
+  </div>
+  <div id="sidebar-body"></div>
+</div>
+
+<!-- Left controls panel -->
+<div id="cp-tab" title="Graph controls">≡ Controls</div>
+
+<div id="ctrl-panel">
+  <div id="cp-header">
+    <span id="cp-header-title">Graph Controls</span>
+    <button id="cp-close">&times;</button>
+  </div>
+  <div id="cp-body">
+
+    <!-- Filters -->
+    <div class="cp-section" id="sec-filters">
+      <div class="cp-section-header">
+        Filters <span class="cp-chevron">▾</span>
+      </div>
+      <div class="cp-section-body">
+        <input type="text" id="cp-search" placeholder="Search branches…" autocomplete="off" spellcheck="false">
+        <div class="cp-group-label">PR Status</div>
+        <label class="cp-check"><input type="checkbox" class="cp-status" value="approved" checked><span class="cp-dot" style="background:#3fb950"></span>Approved</label>
+        <label class="cp-check"><input type="checkbox" class="cp-status" value="open" checked><span class="cp-dot" style="background:#d29922"></span>Waiting / CI</label>
+        <label class="cp-check"><input type="checkbox" class="cp-status" value="changes" checked><span class="cp-dot" style="background:#f85149"></span>Changes requested</label>
+        <label class="cp-check"><input type="checkbox" class="cp-status" value="merged" checked><span class="cp-dot" style="background:#a371f7"></span>Merged</label>
+        <label class="cp-check"><input type="checkbox" class="cp-status" value="none" checked><span class="cp-dot" style="background:#8b949e"></span>No PR</label>
+        <div class="cp-divider"></div>
+        <div class="cp-group-label">Show</div>
+        <label class="cp-check"><input type="checkbox" id="cp-submodules" checked>Submodule branches</label>
+        <label class="cp-check"><input type="checkbox" id="cp-untracked" checked>Untracked branches</label>
+      </div>
+    </div>
+
+    <!-- Display -->
+    <div class="cp-section" id="sec-display">
+      <div class="cp-section-header">
+        Display <span class="cp-chevron">▾</span>
+      </div>
+      <div class="cp-section-body">
+        <div class="cp-slider-row">
+          <span class="cp-slider-label">Node size</span>
+          <input type="range" id="cp-node-size" min="0.5" max="2.2" step="0.05" value="1">
+          <span class="cp-slider-val" id="cp-node-size-val">1×</span>
+        </div>
+        <div class="cp-slider-row">
+          <span class="cp-slider-label">Link dist.</span>
+          <input type="range" id="cp-link-dist" min="40" max="320" step="10" value="120">
+          <span class="cp-slider-val" id="cp-link-dist-val">120</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Forces -->
+    <div class="cp-section" id="sec-forces">
+      <div class="cp-section-header">
+        Forces <span class="cp-chevron">▾</span>
+      </div>
+      <div class="cp-section-body">
+        <div class="cp-slider-row">
+          <span class="cp-slider-label">Repel</span>
+          <input type="range" id="cp-repel" min="30" max="1200" step="10" value="400">
+          <span class="cp-slider-val" id="cp-repel-val">400</span>
+        </div>
+        <div class="cp-slider-row">
+          <span class="cp-slider-label">Link str.</span>
+          <input type="range" id="cp-link-str" min="0.01" max="1" step="0.01" value="0.3">
+          <span class="cp-slider-val" id="cp-link-str-val">0.3</span>
+        </div>
+        <div class="cp-slider-row">
+          <span class="cp-slider-label">Gravity</span>
+          <input type="range" id="cp-gravity" min="0" max="0.6" step="0.01" value="0.1">
+          <span class="cp-slider-val" id="cp-gravity-val">0.1</span>
+        </div>
+        <div class="cp-slider-row">
+          <span class="cp-slider-label">Damping</span>
+          <input type="range" id="cp-damping" min="0.1" max="0.95" step="0.01" value="0.4">
+          <span class="cp-slider-val" id="cp-damping-val">0.4</span>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  // ── Color helpers ──
+  const STATUS_COLORS = {
+    approved: '#3fb950',
+    open: '#d29922',
+    'in review': '#d29922',
+    review: '#d29922',
+    ci: '#d29922',
+    'changes requested': '#f85149',
+    'changes-requested': '#f85149',
+    merged: '#a371f7',
+  };
+
+  function nodeColor(node) {
+    if (!node.pr_status) return '#8b949e';
+    const key = node.pr_status.toLowerCase();
+    for (const [k, v] of Object.entries(STATUS_COLORS)) {
+      if (key.includes(k)) return v;
+    }
+    return '#d29922';
+  }
+
+  function getStatusCategory(node) {
+    if (!node.pr_status) return 'none';
+    const s = node.pr_status.toLowerCase();
+    if (s.includes('approved')) return 'approved';
+    if (s.includes('merged'))   return 'merged';
+    if (s.includes('changes'))  return 'changes';
+    return 'open';
+  }
+
+  function getLabel(node) {
+    const name = node.branch_name || node.id;
+    const stripped = name.replace(/^(feat|fix|spec|chore|refactor|feature|bugfix|hotfix)\//, '');
+    return stripped.length > 24 ? stripped.slice(0, 23) + '…' : stripped;
+  }
+
+  function escHtml(str) {
+    if (!str) return '';
+    return String(str)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  // ── Module state ──
+  let graphData      = null;
+  let selectedNodeId = null;
+  let simulation     = null;
+  let nodeGs         = null;  // D3 selection of node <g> elements
+  let linkSel        = null;  // D3 selection of link <path> elements
+  let nodeScaleFactor = 1;    // driven by node-size slider
+  let simW = 1200, simH = 800;
+
+  const filterState = {
+    search: '',
+    statuses: new Set(['approved', 'open', 'changes', 'merged', 'none']),
+    showSubmodules: true,
+    showUntracked: true,
+  };
+
+  // ── DOM refs ──
+  const container    = document.getElementById('graph-container');
+  const svgEl        = document.getElementById('graph-svg');
+  const tooltip      = document.getElementById('tooltip');
+  const sidebar      = document.getElementById('sidebar');
+  const sidebarTitle = document.getElementById('sidebar-title');
+  const sidebarBody  = document.getElementById('sidebar-body');
+  const sidebarClose = document.getElementById('sidebar-close');
+  const refreshBtn   = document.getElementById('refresh-btn');
+  const repoNameEl   = document.getElementById('repo-name');
+  const branchCountEl = document.getElementById('branch-count');
+  const ctrlPanel    = document.getElementById('ctrl-panel');
+  const cpTab        = document.getElementById('cp-tab');
+  const cpClose      = document.getElementById('cp-close');
+
+  // ── Filter logic ──
+  function isNodeVisible(node) {
+    if (!node) return true;
+    if (node.is_trunk) return true;
+
+    if (filterState.search) {
+      const q = filterState.search.toLowerCase();
+      const name = (node.branch_name || node.id).toLowerCase();
+      if (!name.includes(q)) return false;
+    }
+
+    if (!filterState.statuses.has(getStatusCategory(node))) return false;
+    if (node.submodule && !filterState.showSubmodules) return false;
+    if (!node.gt_tracked && !filterState.showUntracked) return false;
+
+    return true;
+  }
+
+  function applyFilters() {
+    if (!nodeGs || !graphData) return;
+
+    nodeGs.style('opacity', d => isNodeVisible(d) ? 1 : 0.06)
+          .style('pointer-events', d => isNodeVisible(d) ? 'all' : 'none');
+
+    if (linkSel) {
+      linkSel.style('opacity', d => {
+        const sId = d.source.id || d.source;
+        const tId = d.target.id || d.target;
+        const sn = graphData.nodes.find(n => n.id === sId);
+        const tn = graphData.nodes.find(n => n.id === tId);
+        return (isNodeVisible(sn) && isNodeVisible(tn)) ? 0.7 : 0.04;
+      });
+    }
+  }
+
+  // ── Node size ──
+  function applyNodeSize(scale) {
+    nodeScaleFactor = scale;
+    if (!nodeGs) return;
+
+    nodeGs.each(function (d) {
+      const g = d3.select(this);
+      const baseR = d.is_trunk ? 18 : 14;
+      const r = baseR * scale;
+      g.select('.main-circle').attr('r', r);
+      if (d.is_current) g.select('.pulse-ring').attr('r', r + 8);
+      if (d.submodule)  g.select('.sub-ring').attr('r', r + 5);
+      g.select('.branch-label').attr('dy', r + 14);
+      g.select('.sub-label').attr('dy', r + 26);
+      g.select('.pr-badge').attr('dy', -(r + 6));
+    });
+
+    if (simulation) {
+      simulation.force('collide', d3.forceCollide(40 * scale));
+      simulation.alpha(0.3).restart();
+    }
+  }
+
+  // ── Sidebar ──
+  function openSidebar(nodeId) {
+    const node = graphData.nodes.find(n => n.id === nodeId);
+    if (!node) return;
+
+    selectedNodeId = nodeId;
+    sidebarTitle.textContent = node.branch_name || node.id;
+
+    const children = graphData.edges
+      .filter(e => (e.source.id || e.source) === node.id)
+      .map(e => e.target.id || e.target);
+
+    const parentNode = node.parent ? graphData.nodes.find(n => n.id === node.parent) : null;
+    const parentLabel = parentNode ? (parentNode.branch_name || parentNode.id) : node.parent;
+
+    let html = '';
+
+    if (node.submodule) {
+      html += `<div class="sb-section"><div class="sb-label">Submodule</div><div class="sb-value" style="color:#f0883e">${escHtml(node.submodule)}</div></div>`;
+    }
+
+    const badges = [];
+    if (node.is_current) badges.push('<span class="badge badge-current">current branch</span>');
+    if (node.frozen)     badges.push('<span class="badge badge-frozen">frozen</span>');
+    if (badges.length)   html += `<div class="sb-badges">${badges.join('')}</div>`;
+
+    if (node.pr_number) {
+      const color = nodeColor(node);
+      html += `
+        <div class="sb-section">
+          <div class="sb-label">Pull Request</div>
+          <div class="sb-value">${escHtml(node.pr_title)}</div>
+          <div class="sb-pr-number" style="color:${color}">
+            #${node.pr_number} &bull; ${escHtml(node.pr_status || '')}
+          </div>
+          ${node.pr_url ? `<a class="sb-open-btn" href="${escHtml(node.pr_url)}" target="_blank" rel="noopener">Open on Graphite ↗</a>` : ''}
+        </div>`;
+    }
+
+    if (parentLabel) {
+      html += `<div class="sb-section"><div class="sb-label">Parent</div><div class="sb-value">${escHtml(parentLabel)}</div></div>`;
+    }
+
+    if (children.length) {
+      const childLabels = children.map(cId => {
+        const cn = graphData.nodes.find(n => n.id === cId);
+        return cn ? (cn.branch_name || cn.id) : cId;
+      });
+      html += `
+        <div class="sb-section">
+          <div class="sb-label">Children (${childLabels.length})</div>
+          <div class="sb-children-list">${childLabels.map(c => `<div class="sb-child-item">${escHtml(c)}</div>`).join('')}</div>
+        </div>`;
+    }
+
+    sidebarBody.innerHTML = html || '<div style="color:#484f58;font-size:13px">No additional info</div>';
+    sidebar.classList.add('open');
+    container.classList.add('sidebar-open');
+  }
+
+  function closeSidebar() {
+    selectedNodeId = null;
+    sidebar.classList.remove('open');
+    container.classList.remove('sidebar-open');
+  }
+
+  sidebarClose.addEventListener('click', closeSidebar);
+
+  // ── Tooltip ──
+  function showTooltip(event, node) {
+    const displayName = node.branch_name || node.id;
+    let html = `<div class="tt-branch">${escHtml(displayName)}</div>`;
+    if (node.submodule) {
+      html += `<div class="tt-pr" style="color:#f0883e;margin-bottom:4px">${escHtml(node.submodule)}</div>`;
+    }
+    if (node.pr_title && node.pr_title !== displayName) {
+      const color = nodeColor(node);
+      html += `<div class="tt-pr">${escHtml(node.pr_title)}`;
+      if (node.pr_status) html += ` &bull; <span style="color:${color}">${escHtml(node.pr_status)}</span>`;
+      html += '</div>';
+    } else if (node.is_trunk) {
+      html += `<div class="tt-pr" style="color:#8b949e">trunk</div>`;
+    } else {
+      html += `<div class="tt-pr" style="color:#484f58">no PR</div>`;
+    }
+    html += `<div class="tt-hint">Click for details</div>`;
+    tooltip.innerHTML = html;
+    tooltip.style.display = 'block';
+    moveTooltip(event);
+  }
+
+  function moveTooltip(event) {
+    const x = event.clientX + 14, y = event.clientY - 10;
+    const tw = tooltip.offsetWidth, th = tooltip.offsetHeight;
+    tooltip.style.left = (x + tw > window.innerWidth - 8 ? x - tw - 24 : x) + 'px';
+    tooltip.style.top  = (y + th > window.innerHeight - 8 ? y - th : y) + 'px';
+  }
+
+  function hideTooltip() { tooltip.style.display = 'none'; }
+
+  // ── Viewport ──
+  function getViewportSize() {
+    const r = svgEl.getBoundingClientRect();
+    return {
+      W: r.width  || document.documentElement.clientWidth  || 1200,
+      H: r.height || document.documentElement.clientHeight || 800,
+    };
+  }
+
+  // ── D3 graph ──
+  function buildGraph(data) {
+    const svg = d3.select('#graph-svg');
+    svg.selectAll('*').remove();
+
+    const { W, H } = getViewportSize();
+    simW = W; simH = H;
+
+    svg.append('defs').append('marker')
+      .attr('id', 'arrow')
+      .attr('viewBox', '0 -4 8 8')
+      .attr('refX', 8).attr('refY', 0)
+      .attr('markerWidth', 6).attr('markerHeight', 6)
+      .attr('orient', 'auto')
+      .append('path').attr('d', 'M0,-4L8,0L0,4').attr('fill', '#30363d');
+
+    const zoomLayer = svg.append('g').attr('class', 'zoom-layer');
+
+    const zoom = d3.zoom()
+      .scaleExtent([0.1, 4])
+      .on('zoom', e => zoomLayer.attr('transform', e.transform));
+    svg.call(zoom);
+    // Expose transform on the SVG node so drag can read it
+    const getTransform = () => d3.zoomTransform(svgEl);
+
+    const nodes = data.nodes.map(n => ({ ...n }));
+    const nodeMap = Object.fromEntries(nodes.map(n => [n.id, n]));
+
+    const edges = data.edges
+      .map(e => ({
+        source: typeof e.source === 'object' ? e.source.id : e.source,
+        target: typeof e.target === 'object' ? e.target.id : e.target,
+      }))
+      .filter(e => nodeMap[e.source] && nodeMap[e.target]);
+
+    // Read current slider values so rebuild preserves them
+    const linkDist = +document.getElementById('cp-link-dist').value;
+    const linkStr  = +document.getElementById('cp-link-str').value;
+    const repel    = -(+document.getElementById('cp-repel').value);
+    const gravity  = +document.getElementById('cp-gravity').value;
+    const damping  = +document.getElementById('cp-damping').value;
+
+    simulation = d3.forceSimulation(nodes)
+      .velocityDecay(damping)
+      .force('link',    d3.forceLink(edges).id(d => d.id).distance(linkDist).strength(linkStr))
+      .force('charge',  d3.forceManyBody().strength(repel))
+      .force('center',  d3.forceCenter(W / 2, H / 2).strength(gravity))
+      .force('collide', d3.forceCollide(40 * nodeScaleFactor));
+
+    // Links
+    linkSel = zoomLayer.append('g')
+      .selectAll('path')
+      .data(edges)
+      .join('path')
+      .attr('class', 'link')
+      .attr('marker-end', 'url(#arrow)');
+
+    // Nodes
+    nodeGs = zoomLayer.append('g')
+      .selectAll('g')
+      .data(nodes)
+      .join('g')
+      .attr('class', 'node')
+      .call(d3.drag()
+        .on('start', (event, d) => {
+          event.sourceEvent.stopPropagation();
+          if (!event.active) simulation.alphaTarget(0.3).restart();
+          d.fx = d.x; d.fy = d.y;
+        })
+        .on('drag', (event, d) => {
+          // Invert the zoom transform so drag tracks the cursor at any zoom level
+          const t = getTransform();
+          const [mx, my] = d3.pointer(event.sourceEvent, svgEl);
+          d.fx = t.invertX(mx);
+          d.fy = t.invertY(my);
+        })
+        .on('end', (event, d) => {
+          if (!event.active) simulation.alphaTarget(0);
+          d.fx = null; d.fy = null;
+        }));
+
+    // Pulse ring (current branch)
+    nodeGs.filter(d => d.is_current)
+      .append('circle')
+      .attr('class', 'pulse-ring')
+      .attr('r', d => (d.is_trunk ? 18 : 14) * nodeScaleFactor + 8)
+      .attr('fill', 'none')
+      .attr('stroke', '#58a6ff')
+      .attr('stroke-width', 2)
+      .attr('opacity', 0.5);
+
+    // Submodule indicator ring
+    nodeGs.filter(d => d.submodule)
+      .append('circle')
+      .attr('class', 'sub-ring')
+      .attr('r', d => ((d.is_trunk ? 18 : 14) * nodeScaleFactor) + 5)
+      .attr('fill', 'none')
+      .attr('stroke', '#f0883e')
+      .attr('stroke-width', 1.5)
+      .attr('opacity', 0.5);
+
+    // Main circle
+    nodeGs.append('circle')
+      .attr('class', 'main-circle')
+      .attr('r', d => (d.is_trunk ? 18 : 14) * nodeScaleFactor)
+      .attr('fill', d => nodeColor(d))
+      .attr('stroke', d => d.frozen ? '#8b949e' : 'none')
+      .attr('stroke-width', d => d.frozen ? 2 : 0)
+      .attr('stroke-dasharray', d => d.frozen ? '4 3' : null);
+
+    // PR badge
+    nodeGs.filter(d => d.pr_number)
+      .append('text')
+      .attr('class', 'pr-badge')
+      .text(d => `#${d.pr_number}`)
+      .attr('text-anchor', 'middle')
+      .attr('dy', d => -((d.is_trunk ? 18 : 14) * nodeScaleFactor + 6))
+      .attr('fill', '#8b949e')
+      .attr('font-size', '10px');
+
+    // Branch label
+    nodeGs.append('text')
+      .attr('class', 'branch-label')
+      .text(d => getLabel(d))
+      .attr('text-anchor', 'middle')
+      .attr('dy', d => (d.is_trunk ? 18 : 14) * nodeScaleFactor + 14)
+      .attr('fill', '#8b949e')
+      .attr('font-size', '11px');
+
+    // Submodule path label
+    nodeGs.filter(d => d.submodule)
+      .append('text')
+      .attr('class', 'sub-label')
+      .text(d => d.submodule.length > 20 ? '…' + d.submodule.slice(-18) : d.submodule)
+      .attr('text-anchor', 'middle')
+      .attr('dy', d => (d.is_trunk ? 18 : 14) * nodeScaleFactor + 26)
+      .attr('fill', '#f0883e')
+      .attr('font-size', '9px')
+      .attr('opacity', 0.7);
+
+    // Interactions
+    nodeGs
+      .on('mouseenter', (event, d) => showTooltip(event, d))
+      .on('mousemove',  (event) => moveTooltip(event))
+      .on('mouseleave', () => hideTooltip())
+      .on('click', (event, d) => {
+        event.stopPropagation();
+        if (selectedNodeId === d.id) closeSidebar();
+        else openSidebar(d.id);
+      });
+
+    svg.on('click', () => closeSidebar());
+
+    simulation.on('tick', () => {
+      linkSel.attr('d', d => {
+        const dx = d.target.x - d.source.x;
+        const dy = d.target.y - d.source.y;
+        const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+        const ux = dx / dist, uy = dy / dist;
+        const sr = (d.source.is_trunk ? 18 : 14) * nodeScaleFactor;
+        const tr = (d.target.is_trunk ? 18 : 14) * nodeScaleFactor;
+        return `M${d.source.x + ux*sr},${d.source.y + uy*sr}L${d.target.x - ux*(tr+10)},${d.target.y - uy*(tr+10)}`;
+      });
+      nodeGs.attr('transform', d => `translate(${d.x},${d.y})`);
+    });
+
+    // Re-apply filters after rebuild
+    applyFilters();
+
+    if (selectedNodeId && nodeMap[selectedNodeId]) {
+      openSidebar(selectedNodeId);
+    }
+  }
+
+  // ── Data fetch ──
+  async function loadAndRender() {
+    refreshBtn.textContent = '↻ Loading…';
+    refreshBtn.disabled = true;
+    try {
+      const res = await fetch('/api/stacks');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      graphData = await res.json();
+      repoNameEl.textContent  = graphData.repo_name || 'unknown';
+      branchCountEl.textContent = `${graphData.nodes.length} branch${graphData.nodes.length === 1 ? '' : 'es'}`;
+      requestAnimationFrame(() => buildGraph(graphData));
+    } catch (err) {
+      repoNameEl.textContent  = 'Error loading data';
+      branchCountEl.textContent = '';
+      console.error(err);
+    } finally {
+      refreshBtn.textContent = '↻ Refresh';
+      refreshBtn.disabled = false;
+    }
+  }
+
+  refreshBtn.addEventListener('click', loadAndRender);
+
+  // ── Controls panel wiring ──
+
+  // Toggle panel open/close
+  function setPanel(open) {
+    ctrlPanel.classList.toggle('open', open);
+    cpTab.classList.toggle('active', open);
+    cpTab.textContent = open ? '◀ Controls' : '≡ Controls';
+  }
+
+  cpTab.addEventListener('click', () => setPanel(!ctrlPanel.classList.contains('open')));
+  cpClose.addEventListener('click', () => setPanel(false));
+
+  // Collapsible sections
+  document.querySelectorAll('.cp-section-header').forEach(header => {
+    header.addEventListener('click', () => {
+      header.closest('.cp-section').classList.toggle('collapsed');
+    });
+  });
+
+  // Search
+  document.getElementById('cp-search').addEventListener('input', e => {
+    filterState.search = e.target.value.trim();
+    applyFilters();
+  });
+
+  // Status checkboxes
+  document.querySelectorAll('.cp-status').forEach(cb => {
+    cb.addEventListener('change', () => {
+      filterState.statuses[cb.checked ? 'add' : 'delete'](cb.value);
+      applyFilters();
+    });
+  });
+
+  // Visibility toggles
+  document.getElementById('cp-submodules').addEventListener('change', e => {
+    filterState.showSubmodules = e.target.checked;
+    applyFilters();
+  });
+
+  document.getElementById('cp-untracked').addEventListener('change', e => {
+    filterState.showUntracked = e.target.checked;
+    applyFilters();
+  });
+
+  // Node size
+  const nodeSizeSlider = document.getElementById('cp-node-size');
+  const nodeSizeVal    = document.getElementById('cp-node-size-val');
+  nodeSizeSlider.addEventListener('input', () => {
+    const v = +nodeSizeSlider.value;
+    nodeSizeVal.textContent = v.toFixed(2).replace(/\.?0+$/, '') + '×';
+    applyNodeSize(v);
+  });
+
+  // Link distance
+  const linkDistSlider = document.getElementById('cp-link-dist');
+  const linkDistVal    = document.getElementById('cp-link-dist-val');
+  linkDistSlider.addEventListener('input', () => {
+    const v = +linkDistSlider.value;
+    linkDistVal.textContent = v;
+    if (simulation) {
+      simulation.force('link').distance(v);
+      simulation.alpha(0.4).restart();
+    }
+  });
+
+  // Repel force (slider is positive; negate when applying)
+  const repelSlider = document.getElementById('cp-repel');
+  const repelVal    = document.getElementById('cp-repel-val');
+  repelSlider.addEventListener('input', () => {
+    const v = +repelSlider.value;
+    repelVal.textContent = v;
+    if (simulation) {
+      simulation.force('charge').strength(-v);
+      simulation.alpha(0.4).restart();
+    }
+  });
+
+  // Link strength
+  const linkStrSlider = document.getElementById('cp-link-str');
+  const linkStrVal    = document.getElementById('cp-link-str-val');
+  linkStrSlider.addEventListener('input', () => {
+    const v = +linkStrSlider.value;
+    linkStrVal.textContent = v.toFixed(2);
+    if (simulation) {
+      simulation.force('link').strength(v);
+      simulation.alpha(0.4).restart();
+    }
+  });
+
+  // Gravity / center strength
+  const gravitySlider = document.getElementById('cp-gravity');
+  const gravityVal    = document.getElementById('cp-gravity-val');
+  gravitySlider.addEventListener('input', () => {
+    const v = +gravitySlider.value;
+    gravityVal.textContent = v.toFixed(2);
+    if (simulation) {
+      simulation.force('center', d3.forceCenter(simW / 2, simH / 2).strength(v));
+      simulation.alpha(0.4).restart();
+    }
+  });
+
+  // Damping (velocity decay)
+  const dampingSlider = document.getElementById('cp-damping');
+  const dampingVal    = document.getElementById('cp-damping-val');
+  dampingSlider.addEventListener('input', () => {
+    const v = +dampingSlider.value;
+    dampingVal.textContent = v.toFixed(2);
+    if (simulation) {
+      simulation.velocityDecay(v);
+      simulation.alpha(0.4).restart();
+    }
+  });
+
+  // Initial load
+  loadAndRender();
+})();
+</script>
+</body>
+</html>
